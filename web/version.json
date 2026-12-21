@@ -1,0 +1,6 @@
+{
+  "versionCode": 64,
+  "versionName": "6.0.6",
+  "apk": "https://github.com/ctidsuchon-collab/CTStudio/releases/latest/download/CTStudio.apk",
+  "notes": "Automatic updates: CTStudio now checks for new versions when you are online and offers to install them."
+}
