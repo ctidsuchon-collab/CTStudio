@@ -15600,6 +15600,10 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
       <div class="cz-sec">Video Slots</div><div class="cz-grid">${MACHINES.map((m, i) => !isRetro(m) ? tile(m, i + PROG.length) : "").join("")}</div>`;
     lb.onclick = e => { const t = e.target.closest("[data-m]"); if (t) { SND.chip(); slotMachine(root, ALL[+t.dataset.m], () => slotHall(root, back)); } };
   }
+  /* VSI_ASSETS: opengen art for the video-style slots */
+  const VSI = (() => { let A = null; return () => { if (A) return A; const L = f => { const im = new Image(); im.decoding = "async"; im.src = "vs/" + f + ".webp"; return im; };
+    A = { tiles: ["red", "blue", "green", "teal", "purple", "amber"].map(n => L("tile_" + n)), frame: L("frame"), plaque: L("plaque"), plaqueOn: L("plaque_on"), coin: L("coin"), spark: L("spark"), win: [null, L("win_big"), L("win_mega"), L("win_smega")] }; return A; }; })();
+  const imOk = im => im && im.complete && im.naturalWidth > 0;
   function slotMachine(root, M, back) {
     root.innerHTML = ""; root.style.backgroundImage = "none";
     const wrap = document.createElement("div"); wrap.className = "cz-slot"; wrap.style.backgroundImage = `url(${bgOf(M)})`; root.appendChild(wrap);
@@ -15609,7 +15613,7 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
     const bar = document.createElement("div"); bar.className = "cz-sbar"; wrap.appendChild(bar);
     const imgs = SYM(M.syms || M.theme, M.weights.length).map(s => { const im = new Image(); im.src = s; return im; });
     const C = M.cols, R = M.rows;
-    let topY = M.prog ? 230 : 140, barH = 150, availH = RH - topY - barH, cell = Math.min((RW - 40) / C, availH / R, 150), GW = cell * C, GH = cell * R, gx = (RW - GW) / 2, gy = topY + (availH - GH) / 2;
+    let topY = (M.prog ? 230 : 140) + (!isRetro(M) && !["holdwin", "sticky", "expand"].includes(M.feature) ? 52 : 0), barH = 150, availH = RH - topY - barH, cell = Math.min((RW - 40) / C, availH / R, 150), GW = cell * C, GH = cell * R, gx = (RW - GW) / 2, gy = topY + (availH - GH) / 2;
     const colX = c => CB ? CB.win[0] + c * CB.colW + (CB.colW - cell) / 2 : gx + c * cell;
     // ---- retro machines play inside a real slot-machine cabinet with a pull handle and a push-button console ----
     const CAB = isRetro(M) ? CABS.c3 : null; let CB = null;
@@ -15638,6 +15642,10 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
     let nAct = Math.min(actMax, LS.get("cz_act_" + M.id, actMax) || actMax);
     const cost = () => actMax ? betNow() * nAct / actMax : betNow();
     let grid = [], spinning = false, reelOff = Array(C).fill(0), reelSpeed = Array(C).fill(0), stopAt = Array(C).fill(0), wins = [], winAmt = 0, lastWin = 0, freeSpins = 0, fsMult = 1, sticky = new Set(), cascadeMult = 1, held = null, msg = "", msgT = 0, auto = false, T0 = performance.now(), parts = [], jackpot = LS.get("cz_jp", 2500000), bonusUI = null;
+    const VSM = !isRetro(M), VA = VSM ? VSI() : null;   // video-style presentation (all non-cabinet machines)
+    const TUMBLE = VSM && !["holdwin", "sticky", "expand"].includes(M.feature);   // winning symbols burst and new ones drop in
+    let rigFn = null, mLad = null, ladI = 0, vAnim = {}, vLand = Array(M.cols).fill(0), popping = null, popT = 0, floats = [], sparks = [], coinsFx = [], bw = null;
+    const ease = p => { const n = 7.5625, d = 2.75; if (p < 1 / d) return n * p * p; if (p < 2 / d) return n * (p -= 1.5 / d) * p + .75; if (p < 2.5 / d) return n * (p -= 2.25 / d) * p + .9375; return n * (p -= 2.625 / d) * p + .984375; };
     const pick = () => { const tot = M.weights.reduce((a, b) => a + b, 0); let r = Math.random() * tot; for (let i = 0; i < M.weights.length; i++) { r -= M.weights[i]; if (r < 0) return i; } return 0; };
     const randGrid = () => Array.from({ length: C }, () => Array.from({ length: R }, pick));
     grid = randGrid();
@@ -15675,11 +15683,36 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
       if (M.prog && Math.random() < .4) [0, Math.floor(C / 2), C - 1].forEach(c => grid[c][R - 1] = M.scatter);
     }
     // ---------- drawing ----------
-    function drawCell(s, x, y, sz, glow, a = 1) {
+    function drawCell(s, x, y, sz, glow, a = 1, sc = 1) {
       const im = imgs[s]; if (!im || !im.complete || !im.naturalWidth) return;
-      g.save(); g.globalAlpha = a; if (glow) { g.shadowColor = "#ffe27a"; g.shadowBlur = 22; }
-      const k = glow ? 1 + Math.sin(performance.now() / 120) * .05 : 1; const d = sz * .86 * k; g.drawImage(im, x + (sz - d) / 2, y + (sz - d) / 2, d, d); g.restore();
+      g.save(); g.globalAlpha = a;
+      const k = (glow ? 1 + Math.sin(performance.now() / 120) * .05 : 1) * sc;
+      if (VSM) { const t = VA.tiles[(s === M.wild ? 5 : s === M.scatter ? 4 : s) % 6];
+        if (imOk(t)) { const td = sz * .97 * k; if (glow) { g.shadowColor = "#ffd84d"; g.shadowBlur = 20 + Math.sin(performance.now() / 90) * 8; } g.drawImage(t, x + (sz - td) / 2, y + (sz - td) / 2, td, td); g.shadowBlur = 0; }
+        const d = sz * .72 * k; g.drawImage(im, x + (sz - d) / 2, y + (sz - d) / 2, d, d); g.restore(); return; }
+      if (glow) { g.shadowColor = "#ffe27a"; g.shadowBlur = 22; }
+      const d = sz * .86 * k; g.drawImage(im, x + (sz - d) / 2, y + (sz - d) / 2, d, d); g.restore();
     }
+    function cellY(c, r, now) { let y = gy + r * cell; const a = vAnim[c + "," + r];
+      if (a) { const p = (now - a.t0) / a.dur; if (p < 0) y += a.from; else if (p < 1) y += a.from * (1 - ease(p)); else delete vAnim[c + "," + r]; }
+      if (VSM && vLand[c]) { const p = (now - vLand[c]) / 300; if (p < 1) y += Math.sin(p * Math.PI) * cell * .08 * (1 - p); }
+      return y; }
+    function nine(im, x, y, w, h, b, sb) { const W = im.naturalWidth, H = im.naturalHeight;
+      const sx = [0, sb, W - sb, W], sy = [0, sb, H - sb, H], dx = [x, x + b, x + w - b, x + w], dy = [y, y + b, y + h - b, y + h];
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { if (i === 1 && j === 1) continue; g.drawImage(im, sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j], dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]); } }
+    const FB = () => Math.max(14, Math.min(30, cell * .22));
+    function popWins(m, kR) {   // "+amount" over each win, sparkles flying off the winning symbols
+      const now = performance.now();
+      const many = wins.length > 3; if (many) floats.push({ x: gx + GW / 2, y: gy + GH / 2, txt: "+" + money(wins.reduce((a, w) => a + w.amt, 0) * m * kR), t0: now, big: 1 });
+      wins.forEach((w, i) => { const xs = w.cells.map(([c]) => colX(c) + cell / 2), ys = w.cells.map(([c, r]) => gy + r * cell + cell / 2);
+        const cx = xs.reduce((a, b) => a + b, 0) / xs.length, cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+        if (!many) floats.push({ x: cx, y: cy, txt: "+" + money(w.amt * m * kR), t0: now + i * 120 });
+        w.cells.forEach(([c, r]) => { for (let k = 0; k < 3; k++) sparks.push({ x: colX(c) + cell / 2, y: gy + r * cell + cell / 2, vx: (Math.random() - .5) * 7, vy: -Math.random() * 6 - 1, l: 40 + Math.random() * 20, s: cell * (.25 + Math.random() * .25) }); }); });
+    }
+    function bigWin(amt) {   // full-screen BIG / MEGA / SUPER MEGA WIN with a counting total and a coin shower
+      const b = betNow(), lvl = amt >= b * 50 ? 3 : amt >= b * 25 ? 2 : amt >= b * 10 ? 1 : 0; if (!VSM || !lvl) return Promise.resolve();
+      return new Promise(res => { const dur = (2600 + lvl * 1500) / Math.sqrt(SPD); bw = { amt, lvl, t0: performance.now(), dur, stage: 1, stageT: performance.now(), res, skip: 0 }; SND.win(); }); }
+    function endBigWin() { if (!bw) return; const r = bw.res; bw = null; coinsFx = []; r(); }
     function drawCabinet() {
       const { x0, y0, cw, ch, img } = CB;
       if (img.complete && img.naturalWidth) { g.save(); g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 28; g.drawImage(img, x0, y0, cw, ch); g.restore(); }
@@ -15712,6 +15745,7 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
     async function pullHandle() { if (!CB || CB.pulling) return; CB.pulling = true; const t0 = performance.now(); SND.reel();
       await new Promise(r => { (function an(now) { const k = Math.min(1, (now - t0) / 260); CB.pull = Math.sin(k * Math.PI / 2) * .85; if (k < 1) requestAnimationFrame(an); else r(); })(t0); });
       const t1 = performance.now(); (function back(now) { const k = Math.min(1, (now - t1) / 420); CB.pull = .85 * (1 - k) * (1 - k); if (k < 1) requestAnimationFrame(back); else CB.pulling = false; })(t1); }
+    cv.addEventListener("pointerdown", () => { if (!bw) return; const t = performance.now() - bw.t0; if (!bw.skip && t < bw.dur * .72) { bw.skip = 1; bw.t0 = performance.now() - bw.dur * .72; bw.stage = bw.lvl; bw.stageT = performance.now(); } else endBigWin(); });
     if (CB) cv.addEventListener("pointerdown", e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; const k = CB.knob; if (k && Math.hypot(x - k[0], y - k[1]) < k[2] + 8 || (k && Math.abs(x - k[0]) < 14 && y > k[1] && y < CB.y0 + CB.ch * .7)) { pullHandle(); spin(); } });
     function frame() {
       g.clearRect(0, 0, RW, RH);
@@ -15724,6 +15758,10 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
           const vg = g.createLinearGradient(0, ry0, 0, ry1); vg.addColorStop(0, "#55555c"); vg.addColorStop(.14, "#d9d9de"); vg.addColorStop(.32, "#f6f6f8"); vg.addColorStop(.5, "#ffffff"); vg.addColorStop(.68, "#f6f6f8"); vg.addColorStop(.86, "#d9d9de"); vg.addColorStop(1, "#55555c");
           g.fillStyle = vg; rrect(g, x, ry0, w, ry1 - ry0, 6); g.fill();
           const hg = g.createLinearGradient(x, 0, x + w, 0); hg.addColorStop(0, "rgba(0,0,0,.28)"); hg.addColorStop(.12, "rgba(0,0,0,0)"); hg.addColorStop(.88, "rgba(0,0,0,0)"); hg.addColorStop(1, "rgba(0,0,0,.28)"); g.fillStyle = hg; g.fillRect(x, ry0, w, ry1 - ry0); }
+      } else if (VSM && imOk(VA.frame)) { const fb = FB();
+        const gl = g.createLinearGradient(0, gy, 0, gy + GH); gl.addColorStop(0, "rgba(14,8,28,.94)"); gl.addColorStop(.5, "rgba(34,20,58,.9)"); gl.addColorStop(1, "rgba(14,8,28,.94)");
+        g.fillStyle = gl; g.fillRect(gx - 2, gy - 2, GW + 4, GH + 4);
+        g.save(); g.shadowColor = "rgba(0,0,0,.75)"; g.shadowBlur = 26; nine(VA.frame, gx - fb, gy - fb, GW + fb * 2, GH + fb * 2, fb * 1.25, 146); g.restore();
       } else {
       const fr = g.createLinearGradient(0, gy - pad, 0, gy + GH + pad); fr.addColorStop(0, "#fff1b8"); fr.addColorStop(.5, M.frame); fr.addColorStop(1, "#5a3a08");
       g.save(); g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 30; g.fillStyle = fr; rrect(g, gx - pad, gy - pad, GW + pad * 2, GH + pad * 2, 22); g.fill(); g.restore();
@@ -15736,7 +15774,9 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
           const mb = g.createLinearGradient(0, gy, 0, gy + GH); const sh = CB ? "rgba(70,70,80," : "rgba(10,8,20,"; mb.addColorStop(0, sh + ".6)"); mb.addColorStop(.5, sh + "0)"); mb.addColorStop(1, sh + ".6)"); g.fillStyle = mb; g.fillRect(CB ? CB.win[0] + c * CB.colW : colX(c), gy, CB ? CB.colW : cell, GH);
         } else for (let r = 0; r < R; r++) { const hit = wins.some(w => w.cells.some(([cc, rr]) => cc === c && rr === r)); const isSticky = sticky.has(c + "," + r); const isHeld = held && held.has(c + "," + r);
           if (isSticky || isHeld) { g.fillStyle = isHeld ? "rgba(255,200,60,.22)" : "rgba(255,120,40,.22)"; g.fillRect(colX(c) + 3, gy + r * cell + 3, cell - 6, cell - 6); }
-          drawCell(grid[c][r], colX(c), gy + r * cell, cell, hit);
+          const nowT = performance.now(), yy = cellY(c, r, nowT), pk = popping && popping.has(c + "," + r) ? Math.min(1, (nowT - popT) / (300 / SPD)) : -1;
+          if (pk >= 0) drawCell(grid[c][r], colX(c), yy, cell, true, 1 - pk, 1 + pk * .45);
+          else drawCell(grid[c][r], colX(c), yy, cell, hit, VSM && wins.length && !hit && !spinning && !bw ? .32 : 1);
           if (isHeld && held.vals) { g.fillStyle = "#fff"; g.font = `900 ${cell * .18}px sans-serif`; g.textAlign = "center"; g.strokeStyle = "#000"; g.lineWidth = 3; const v = (held.lab && held.lab[c + "," + r]) || short(held.vals[c + "," + r]); g.strokeText(v, colX(c) + cell / 2, gy + r * cell + cell * .9); g.fillText(v, colX(c) + cell / 2, gy + r * cell + cell * .9); } }
       }
       if (M.eval === "ways" && nAct < C) { g.fillStyle = "rgba(0,0,0,.62)"; g.fillRect(gx + nAct * cell, gy, (C - nAct) * cell, GH); }
@@ -15750,10 +15790,15 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
         const gr = g.createLinearGradient(0, top, 0, top + 34); gr.addColorStop(0, "#3a0a10"); gr.addColorStop(1, "#14040a"); g.fillStyle = gr; rrect(g, x0, top, w4, 34, 12); g.fill(); g.strokeStyle = "#f2c14a"; g.lineWidth = 2; g.stroke();
         g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${Math.min(20, w4 / 22)}px Georgia,serif`; const tg = g.createLinearGradient(0, top, 0, top + 34); tg.addColorStop(0, "#fff6c0"); tg.addColorStop(1, "#f0a818"); g.fillStyle = tg; g.fillText("GRAND  " + money(JP.grand), RW / 2, top + 18);
         [["MAJOR", JP.major, "#ff5a5a"], ["MINOR", JP.minor, "#5ab0ff"], ["MINI", JP.mini, "#5aff9b"]].forEach(([n, v, c], i) => { const bw = (w4 - 12) / 3, bx = x0 + i * (bw + 6), by = top + 38; g.fillStyle = "rgba(0,0,0,.72)"; rrect(g, bx, by, bw, 24, 9); g.fill(); g.strokeStyle = c; g.lineWidth = 1.5; g.stroke(); g.fillStyle = "#fff"; g.font = `800 ${Math.min(12, bw / 11)}px sans-serif`; g.fillText(`${n} ${short(v)}`, bx + bw / 2, by + 12.5); }); }
-      const banner = M.feature === "wheel" ? `JACKPOT ${money(jackpot)}` : freeSpins ? `FREE SPINS ${freeSpins}${fsMult > 1 ? " · ×" + fsMult : ""}` : M.feature === "cascade" && cascadeMult > 1 ? `CASCADE ×${cascadeMult}` : held ? `HOLD & WIN · respins ${held.left}` : M.sub;
+      const banner = M.feature === "wheel" ? `JACKPOT ${money(jackpot)}` : freeSpins ? `FREE SPINS ${freeSpins}${fsMult > 1 && !TUMBLE ? " · ×" + fsMult : ""}` : M.feature === "cascade" && cascadeMult > 1 ? `CASCADE ×${cascadeMult}` : held ? `HOLD & WIN · respins ${held.left}` : M.sub;
       const msgOn = msg && performance.now() - msgT < 2800, winTxt = msgOn ? (msg[0] === "+" ? "WIN " + money(lastWin) : /WIN!$/.test(msg) && lastWin > 0 ? msg + "  " + money(lastWin) : msg) : null;
+      if (TUMBLE) { const lad = mLad || (freeSpins ? [2, 4, 6, 10] : [1, 2, 3, 5]), n = lad.length, fb = FB(), pw = Math.min(88, (GW + fb) / (n + .6)), ph = pw * .84, ly = gy - fb - 8 - ph, gap = (GW + fb * 2 - n * pw) / (n + 1), now = performance.now();
+        lad.forEach((v, i) => { const x = gx - fb + gap + i * (pw + gap), on = i === ladI, k = on ? 1.1 + Math.sin(now / 160) * .04 : 1, w = pw * k, h = ph * k, cx = x + pw / 2, cy = ly + ph / 2;
+          const im = on ? VA.plaqueOn : VA.plaque; if (imOk(im)) { g.save(); g.globalAlpha = on || i > ladI ? 1 : .6; g.drawImage(im, cx - w / 2 * (on ? 1.18 : 1), cy - h / 2 * (on ? 1.18 : 1), w * (on ? 1.18 : 1), h * (on ? 1.18 : 1)); g.restore(); }
+          g.save(); g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${ph * .36 * k}px Georgia,serif`; g.lineWidth = Math.max(2, ph * .07); g.strokeStyle = on ? "#5a1a00" : "#2a0606";
+          const tg = g.createLinearGradient(0, cy - ph * .2, 0, cy + ph * .2); tg.addColorStop(0, "#fffbe0"); tg.addColorStop(1, on ? "#ffc23a" : "#e8c27a"); g.fillStyle = tg; g.strokeText("×" + v, cx, cy + 1); g.fillText("×" + v, cx, cy + 1); g.restore(); }); }
       if (!CB) { const txt = winTxt || banner, big = !!winTxt, bh = big ? 34 : 26; g.font = `${big ? 900 : 800} ${big ? Math.max(15, Math.min(22, RW / 22)) : Math.max(12, Math.min(16, RW / 32))}px ${big ? "Georgia,serif" : "sans-serif"}`;
-        const bw = Math.min(RW - 20, g.measureText(txt).width + 34), by = gy - pad - 10 - bh;
+        const bw = Math.min(RW - 20, g.measureText(txt).width + 34), by = gy - (VSM ? FB() : pad) - 10 - bh - (TUMBLE ? Math.min(88, (GW + FB()) / 4.6) * .84 + 10 : 0);
         g.save(); if (big) { g.shadowColor = "#ffcf3a"; g.shadowBlur = 16 + Math.sin(performance.now() / 90) * 8; } g.fillStyle = big ? "rgba(40,10,0,.92)" : "rgba(0,0,0,.7)"; rrect(g, RW / 2 - bw / 2, by, bw, bh, bh / 2); g.fill(); g.restore();
         g.strokeStyle = big ? "#ffd84d" : "rgba(255,226,122,.7)"; g.lineWidth = big ? 2 : 1; rrect(g, RW / 2 - bw / 2, by, bw, bh, bh / 2); g.stroke();
         if (big) { const tg = g.createLinearGradient(0, by, 0, by + bh); tg.addColorStop(0, "#fff8c8"); tg.addColorStop(1, "#f0a818"); g.fillStyle = tg; } else g.fillStyle = "#ffe9a8";
@@ -15779,29 +15824,56 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
           g.textAlign = "right"; g.shadowColor = "#ff2a1a"; g.shadowBlur = 10; g.fillStyle = word ? "#ffd84d" : lastWin > 0 || msgOn ? "#ff4a2a" : "#7a1a12"; g.fillText(shown, wx + ww2 - 9, wy + wh2 / 2 + 1); g.shadowBlur = 0; }
         g.restore(); }
       // coin particles
-      parts.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .35; p.l--; g.globalAlpha = Math.max(0, p.l / 60); g.drawImage(imgs[0] && M.theme !== "sweet" ? chipIm : imgs[0], p.x - 9, p.y - 9, 18, 18); g.globalAlpha = 1; }); parts = parts.filter(p => p.l > 0 && p.y < RH);
+      const pIm = VSM && imOk(VA.coin) ? VA.coin : imgs[0] && M.theme !== "sweet" ? chipIm : imgs[0], pS = VSM ? 24 : 18;
+      parts.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .35; p.l--; g.globalAlpha = Math.max(0, p.l / 60); g.drawImage(pIm, p.x - pS / 2, p.y - pS / 2, pS, pS); g.globalAlpha = 1; }); parts = parts.filter(p => p.l > 0 && p.y < RH);
+      if (VSM) { const now = performance.now();
+        if (sparks.length && imOk(VA.spark)) { g.save(); g.globalCompositeOperation = "lighter"; sparks.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .18; p.l--; g.globalAlpha = Math.max(0, Math.min(1, p.l / 30)); g.drawImage(VA.spark, p.x - p.s / 2, p.y - p.s / 2, p.s, p.s); }); g.restore(); sparks = sparks.filter(p => p.l > 0); }
+        floats = floats.filter(f => now - f.t0 < 1500 / SPD + 200);
+        floats.forEach(f => { const p = Math.max(0, (now - f.t0) / (1500 / SPD)); if (now < f.t0) return; const a = p < .15 ? p / .15 : p > .7 ? Math.max(0, 1 - (p - .7) / .3) : 1, sc = p < .15 ? .6 + p / .15 * .5 : 1.1 - Math.min(.1, (p - .15));
+          const fs = Math.max(16, Math.min(f.big ? 44 : 30, cell * (f.big ? .46 : .3))) * sc, y = f.y - p * cell * .55; g.save(); g.globalAlpha = a; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${fs}px Georgia,serif`;
+          g.lineWidth = fs * .16; g.strokeStyle = "#3a1400"; g.lineJoin = "round"; g.shadowColor = "rgba(255,190,40,.9)"; g.shadowBlur = 14; g.strokeText(f.txt, f.x, y); g.shadowBlur = 0;
+          const tg = g.createLinearGradient(0, y - fs / 2, 0, y + fs / 2); tg.addColorStop(0, "#fffbe0"); tg.addColorStop(.5, "#ffd84d"); tg.addColorStop(1, "#e88a10"); g.fillStyle = tg; g.fillText(f.txt, f.x, y); g.restore(); });
+        if (bw) { const t = now - bw.t0, cnt = bw.skip ? 1 : Math.min(1, t / (bw.dur * .72)), val = bw.amt * (1 - Math.pow(1 - cnt, 2.2)), b = betNow(), st = val >= b * 50 ? 3 : val >= b * 25 ? 2 : 1;
+          if (st > bw.stage) { bw.stage = Math.min(st, bw.lvl); bw.stageT = now; SND.win(); }
+          const fade = Math.min(1, t / 250); g.save(); g.fillStyle = `rgba(4,2,12,${.78 * fade})`; g.fillRect(0, 0, RW, RH);
+          const cx = RW / 2, ew = Math.min(RW * .9, RH * .52), cy = RH * .4;
+          g.translate(cx, cy); g.rotate(now / 2600); g.globalCompositeOperation = "lighter"; for (let i = 0; i < 14; i++) { g.rotate(Math.PI * 2 / 14); const rg = g.createLinearGradient(0, 0, 0, -RH); rg.addColorStop(0, `rgba(255,200,80,${.32 * fade})`); rg.addColorStop(1, "rgba(255,200,80,0)"); g.fillStyle = rg; g.beginPath(); g.moveTo(0, 0); g.lineTo(-ew * .09, -RH); g.lineTo(ew * .09, -RH); g.closePath(); g.fill(); }
+          g.restore();
+          if (Math.random() < .55) coinsFx.push({ x: Math.random() * RW, y: -30, vx: (Math.random() - .5) * 2, vy: 2 + Math.random() * 3, r: Math.random() * 6, vr: .08 + Math.random() * .12, s: 22 + Math.random() * 22 });
+          if (imOk(VA.coin)) coinsFx.forEach(c => { c.x += c.vx; c.y += c.vy; c.vy += .14; c.r += c.vr; const sx = Math.abs(Math.cos(c.r)) * .85 + .15; g.drawImage(VA.coin, c.x - c.s * sx / 2, c.y - c.s / 2, c.s * sx, c.s); }); coinsFx = coinsFx.filter(c => c.y < RH + 40);
+          const em = VA.win[bw.stage], sp = Math.min(1, (now - bw.stageT) / 520), es = (sp < 1 ? .3 + ease(sp) * .7 : 1 + Math.sin(now / 240) * .025) * ew;
+          if (imOk(em)) { const h = es * em.naturalHeight / em.naturalWidth; g.drawImage(em, cx - es / 2, cy - h / 2, es, h); }
+          const ty = cy + ew * .55, fs = Math.min(RW / 8.5, 54); g.save(); g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${fs}px Georgia,serif`; let txt = money(val); while (g.measureText(txt).width > RW * .92 && fs > 14) { g.font = `900 ${fs * .9}px Georgia,serif`; txt = money(val); break; }
+          g.lineWidth = fs * .14; g.lineJoin = "round"; g.strokeStyle = "#3a1000"; g.shadowColor = "#ffb020"; g.shadowBlur = 24; g.strokeText(txt, cx, ty); g.shadowBlur = 0;
+          const tg = g.createLinearGradient(0, ty - fs / 2, 0, ty + fs / 2); tg.addColorStop(0, "#fffbe0"); tg.addColorStop(.45, "#ffe066"); tg.addColorStop(1, "#e07a00"); g.fillStyle = tg; g.fillText(txt, cx, ty);
+          if (cnt >= 1) { g.font = "800 13px system-ui,sans-serif"; g.fillStyle = `rgba(255,240,200,${.55 + Math.sin(now / 300) * .3})`; g.fillText("TAP TO CONTINUE", cx, ty + fs * .9); }
+          g.restore();
+          if (t > bw.dur + (bw.skip ? 0 : 900)) endBigWin(); } }
       if (CZ.alive && root.contains(cv)) raf = requestAnimationFrame(loop);
     }
     const chipIm = new Image(); chipIm.src = "cs/chip6.webp";
     let raf = 0, lastT = performance.now();
-    function loop(now) { const dt = Math.min(.05, (now - lastT) / 1000); lastT = now; for (let c = 0; c < C; c++) if (reelSpeed[c] > 0) { reelOff[c] += reelSpeed[c] * dt; if (now >= stopAt[c]) { reelSpeed[c] = 0; SND.reel(); } } frame(); }
+    function loop(now) { const dt = Math.min(.05, (now - lastT) / 1000); lastT = now; for (let c = 0; c < C; c++) if (reelSpeed[c] > 0) { reelOff[c] += reelSpeed[c] * dt; if (now >= stopAt[c]) { reelSpeed[c] = 0; vLand[c] = now; SND.reel(); } } frame(); }
     raf = requestAnimationFrame(loop); CZ.cleanups.push(() => cancelAnimationFrame(raf));
-    function burst(n) { const oy = CB ? CB.marq[1] + (CB.marq[3] - CB.marq[1]) * .16 : gy - 40; for (let i = 0; i < n; i++) parts.push({ x: RW / 2 + (Math.random() - .5) * 60, y: oy, vx: (Math.random() - .5) * 14, vy: -Math.random() * 9 - 3, l: 34 + Math.random() * 16 }); }   // coins fly out of the win window, not over the reels
+    function burst(n) { const oy = CB ? CB.marq[1] + (CB.marq[3] - CB.marq[1]) * .16 : VSM ? gy + GH * .4 : gy - 40; for (let i = 0; i < n; i++) parts.push({ x: RW / 2 + (Math.random() - .5) * 60, y: oy, vx: (Math.random() - .5) * 14, vy: -Math.random() * 9 - 3, l: 34 + Math.random() * 16 }); }   // coins fly out of the win window, not over the reels
     const say = (s) => { msg = s; msgT = performance.now(); };
     async function spinReels(fn) { spinning = true; wins = []; const now = performance.now(); for (let c = 0; c < C; c++) { reelSpeed[c] = cell * 22 * (1 + (SPD - 1) * .3); stopAt[c] = now + (550 + c * 230) / SPD; } fn && fn(); await sleep((560 + C * 230 + 80) / SPD); spinning = false; }
     async function spin() {
-      if (spinning || bonusUI) return; if (CB && !CB.pulling) pullHandle();
+      if (spinning || bonusUI || bw) return; if (CB && !CB.pulling) pullHandle();
       const free = freeSpins > 0;
       if (!free) { if (!(await needCredit(cost()))) { auto = false; updBar(); return; } setBal(CZ.bal - cost()); if (M.feature === "wheel") { jackpot += betNow() * .02; LS.set("cz_jp", Math.round(jackpot)); }
         if (JP) { for (const k in JP_CUT) JP[k] += Math.min(cost(), 1e6) * JP_CUT[k]; jpSet(M.id, JP); }
  }
       else freeSpins--;
-      lastWin = 0; updBar();
-      await spinReels(() => { grid = randGrid(); if (M.feature === "sticky" && free) sticky.forEach(k => { const [c, r] = k.split(",").map(Number); grid[c][r] = M.wild; }); godRig();
+      lastWin = 0; updBar(); mLad = null; ladI = 0; floats = [];
+      await spinReels(() => { grid = randGrid(); if (M.feature === "sticky" && free) sticky.forEach(k => { const [c, r] = k.split(",").map(Number); grid[c][r] = M.wild; }); godRig(); if (rigFn) rigFn(grid);
         if (M.feature === "expand") for (let c = 0; c < C; c++) if (grid[c].includes(M.wild)) grid[c] = grid[c].map(() => M.wild); });
-      let total = evaluate() * (free ? fsMult : 1);
+      const kR = !god() ? rtpK() : 1;
+      let total;
+      if (TUMBLE) total = await tumbleRun(free, kR);
+      else { total = evaluate() * (free ? fsMult : 1); if (VSM && total) popWins(free ? fsMult : 1, kR); }
       // ---------- features ----------
-      if (M.feature === "cascade" || M.feature === "tumble") {
+      if (!TUMBLE && (M.feature === "cascade" || M.feature === "tumble")) {
         cascadeMult = 1; let bombs = 0;
         while (wins.length && CZ.alive) {
           await ws(650); const gone = new Set(); wins.forEach(w => w.cells.forEach(([c, r]) => gone.add(c + "," + r)));
@@ -15838,10 +15910,37 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
       if (M.prog && M.feature === "wheeljp" && grid.flat().filter(x => x === M.scatter).length >= 3) total += await wheelBonus(total, true);
       if (M.feature === "wheel" && grid.flat().filter(x => x === M.scatter).length >= (god() ? 2 : 3)) total += await wheelBonus(total);
       lastWin = total;
-      if (total > 0) { setBal(CZ.bal + total); const x = total / betNow(); say(x >= 50 ? "MEGA WIN!" : x >= 15 ? "BIG WIN!" : `+${money(total)}`); SND.win(); burst(Math.min(80, 10 + x * 2)); }
+      if (total > 0) { setBal(CZ.bal + total); const x = total / betNow(); say(VSM ? `+${money(total)}` : x >= 50 ? "MEGA WIN!" : x >= 15 ? "BIG WIN!" : `+${money(total)}`); SND.win(); burst(Math.min(80, 10 + x * 2)); }
       updBar();
+      if (VSM && total > 0) await bigWin(total);
       if ((auto || freeSpins > 0) && CZ.alive && root.contains(cv)) setTimeout(spin, (freeSpins > 0 ? 900 : 1100) / SPD);
     }
+    const nonScatter = () => { wins = wins.filter(w => !w.scatter); return wins.reduce((a, w) => a + w.amt, 0); };
+    function refill(gone, animate) { const now = performance.now();
+      for (let c = 0; c < C; c++) { const keepR = []; for (let r = 0; r < R; r++) if (!gone.has(c + "," + r)) keepR.push(r); const k = R - keepR.length; if (!k) continue;
+        const col = []; for (let i = 0; i < k; i++) col.push(pick()); keepR.forEach(r => col.push(grid[c][r])); grid[c] = col;
+        if (animate) { const t0 = now + c * 45 / SPD, dur = 460 / SPD; for (let i = 0; i < k; i++) vAnim[c + "," + i] = { from: -k * cell - cell * .3, t0, dur }; keepR.forEach((r0, j) => { const nr = k + j; if (nr !== r0) vAnim[c + "," + nr] = { from: (r0 - nr) * cell, t0, dur }; }); } } }
+    function goneOf() { const gone = new Set(); wins.forEach(w => { if (!w.scatter) w.cells.forEach(([c, r]) => { if (grid[c][r] !== M.scatter && grid[c][r] !== M.coin) gone.add(c + "," + r); }); }); return gone; }
+    async function tumbleRun(free, kR) {
+      const lad = free ? [2, 4, 6, 10] : [1, 2, 3, 5]; mLad = lad; ladI = 0; let total = 0, step = 0, bombs = 0, base = evaluate();
+      while (wins.length && CZ.alive) {
+        ladI = Math.min(step, lad.length - 1); const m = lad[ladI]; total += base * m;
+        const gone = goneOf(); if (step) SND.win(); popWins(m, kR); await ws(step ? 800 : 950);
+        if (!gone.size) break;
+        popping = gone; popT = performance.now(); await ws(300); popping = null;
+        refill(gone, true); SND.reel(); await ws(520 + C * 45);
+        if (M.feature === "tumble") bombs += grid.flat().filter(x => x === M.bombSym).length;
+        step++; evaluate(); base = nonScatter();
+        if (step > 30) break;
+      }
+      if (step && wins.length === 0) ladI = Math.min(step, lad.length - 1);
+      if (M.feature === "tumble" && bombs && total) { const bm = [2, 3, 5, 10][Math.min(3, bombs - 1)]; total *= bm; say(`Bomb ×${bm}!`); await ws(900); }
+      return total;
+    }
+    function simTumble() { let t = 0, st = 0, b = evaluate(); const lad = [1, 2, 3, 5];
+      while (wins.length && st < 30) { t += b * lad[Math.min(st, 3)]; const gone = goneOf(); if (!gone.size) break; refill(gone, false); st++; evaluate(); b = nonScatter(); }
+      if (M.feature === "tumble" && st > 1) t *= 1.6; return t; }
+    if (LS.get("ctdbg")) window.__sl = { bigWin, spin, popWins, rtpK, M, get wins() { return wins; }, set rig(f) { rigFn = f; } };
     function pickBonus() {
       return new Promise(res => {
         const vals = shuffle([5, 8, 10, 15, 20, 30, 50, 75, 100].map(v => v * betNow() / (god() ? .5 : 1)));
@@ -15855,7 +15954,7 @@ reg({ id: "hedgemaze", tilt: "keys", name: "Diya Mazes", cats: ["kids", "arcade"
     // scale wins so the machine pays back about the chosen RTP: estimate its natural return by simulation once per line/coin setup
     function rtpK() {
       const key = nAct + ":" + coins; if (!rtpCache[key]) { const sg = grid, sw = wins; let pay = 0; const N = 2500;
-        for (let i = 0; i < N; i++) { grid = randGrid(); if (M.feature === "expand") for (let c = 0; c < C; c++) if (grid[c].includes(M.wild)) grid[c] = grid[c].map(() => M.wild); pay += evaluate(); }
+        for (let i = 0; i < N; i++) { grid = randGrid(); if (M.feature === "expand") for (let c = 0; c < C; c++) if (grid[c].includes(M.wild)) grid[c] = grid[c].map(() => M.wild); pay += TUMBLE ? simTumble() : evaluate(); }
         grid = sg; wins = sw; rtpCache[key] = Math.max(.05, pay / (N * cost()) * 1.3); }   // ×1.3 ≈ extra paid by bonus features
       return (RTP() / 100) / rtpCache[key];
     }
@@ -16542,7 +16641,7 @@ async function openAbout() {
     <h2>Credits</h2>
     <p><b>© 2027 CTStudios · Chaen Tidsuchon. All rights reserved.</b></p>
     <p>Created by Dr. Chaen Tidsuchon. Headlines and photos via Reuters, Bing News, The Guardian, Google News, GDELT and rss2json; books from Project Gutenberg via Gutendex and the GITenberg mirror on GitHub. All games are original implementations of traditional and classic game styles.</p>
-    <p class="src">Version 6.0.6 · © 2027 CTStudios · Chaen Tidsuchon</p>
+    <p class="src">Version 6.1 · © 2027 CTStudios · Chaen Tidsuchon</p>
     <p style="text-align:center;margin-top:24px"><button class="btn" id="replaySplash">${svgI("play")} Show the welcome screen</button> <button class="btn ghost" id="aboutConn">${svgI("settings")} Connections</button> <button class="btn ghost" id="aboutAdmin">${svgI("settings")} Admin</button></p></div>`, "about");
   const ac = $("#aboutConn"); if (ac) ac.onclick = openConnections;
   const ad = $("#aboutAdmin"); if (ad) ad.onclick = openAdmin;
@@ -16858,7 +16957,7 @@ applyLang();
 <script>
 /* CTStudio auto-update: checks the GitHub release channel when online. */
 (function () {
-  const CT_VER = { code: 64, name: "6.0.6" };
+  const CT_VER = { code: 65, name: "6.1" };
   window.CT_VER = CT_VER;
   const BASE = "https://ctidsuchon-collab.github.io/CTStudio/";
   const isApp = location.host === "appassets.androidplatform.net" || !!window.CTNative;
